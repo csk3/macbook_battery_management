@@ -1,70 +1,78 @@
-# MacBatteryController 🔋
+# MacBook Battery Management
 
-A lightweight Python automation script that takes full control of your MacBook's charging and discharging behavior without requiring you to manually plug or unplug the power cable.
+Manage charging limits and run supervised battery cycle tests on an Apple Silicon MacBook. You'll need Python 3.9 or later and a running `batt` daemon. The commands below target `batt` v0.8.0.
 
-## 📖 The Story Behind This Project
+The script uses only the Python standard library. You can run it with just `main.py`. The other files are optional.
 
-I originally created this script because I needed to run automated battery cycle tests on my MacBook. I wanted to observe how the system and battery behaved during deep drain and recharge cycles, but constantly sitting by the laptop to manually plug and unplug the power cable was tedious and completely impractical. 
+## Quick start
 
-I needed a way to programmatically tell the MacBook to "stop taking power from the wall and use the battery" even while physically plugged in. By combining Python with the `batt` CLI tool, this script was born. It automates the entire process, monitoring the battery percentage and toggling the power supply based on your customized limits.
+From the extracted project directory, run these checks. They leave your power settings unchanged. The last command runs the tests included in `test_main.py`.
 
-## ✨ Features
-
-- **Automated Cycle Testing**: Run hands-free charge/discharge cycles (e.g., charge to 99%, drop to 5%, repeat).
-- **Battery Health Preservation**: Keep your Mac plugged in all the time? Set the limits to 70%-80% to prevent battery degradation from overcharging (similar to tools like AlDente).
-- **Clamshell Mode Support**: Built-in option to prevent the Mac from going to sleep when external power is cut while the lid is closed and an external monitor is connected.
-
-## 🛠 Prerequisites
-
-Before using this script, ensure you have the following installed on your macOS:
-1. **Python 3.x**
-2. **Homebrew** (macOS package manager)
-3. **The `batt` CLI tool**: This script relies on the `batt` command-line utility to control the SMC (System Management Controller).
-
-## 🚀 Installation
-
-1. **Install the `batt` utility via Homebrew:**
-```bash
-# Note: Ensure you have the correct tap for the 'batt' tool you are using
-brew tap charlie0129/batt
-brew install batt
+```sh
+python3 main.py
+batt status
+python3 -m unittest
 ```
 
-2. **Clone this repository:**
-```bash
-git clone https://github.com/YOUR_USERNAME/MacBatteryController.git
-cd MacBatteryController
+If `batt status` cannot connect to the daemon, check the [batt installation and service instructions](https://github.com/charlie0129/batt). The script expects the executable at `/opt/homebrew/bin/batt`.
+
+Use `sudo` only after reviewing the script and confirming that you trust the project directory. When you run the script with `sudo`, any new CSV log it creates belongs to `root`.
+
+## Everyday use
+
+Record your current limits with `batt status` before applying new ones. The new settings replace the existing limits and remain active after the script exits.
+
+```sh
+sudo python3 main.py health
+batt status
 ```
 
-## ⚙️ Configuration & Usage
+By default, `health` sets an 80% charge limit with a 10-percentage-point gap. This lets `batt` pause charging at 80% and resume when the battery drops below 70%. The script leaves the power adapter enabled.
 
-Open `mac_battery_controller.py` in your favorite text editor and customize the following variables in the `main()` function to fit your needs:
+To remove the charge limit, run `sudo batt limit 100`. The `restore` command only re-enables the power adapter.
 
-```python
-# Set your target charging limits
-UPPER_LIMIT = 99  # When to stop charging and switch to battery
-LOWER_LIMIT = 5   # When to restore AC power and start charging
+## Supervised cycle testing
+
+Keep your MacBook plugged in, awake, and open throughout the test. Check that existing charge limits allow the battery to reach your upper threshold. Cycle mode leaves those limits in place. Avoid running other battery controllers during the test.
+
+```sh
+sudo python3 main.py cycle --config config.json
 ```
 
-**Clamshell Mode:** 
-If you are running this test while your MacBook lid is closed and connected to an external monitor, uncomment the following line in the script so your Mac doesn't go to sleep when the power is virtually disconnected:
-```python
-controller.prevent_sleep_clamshell()
+By default, the script waits until the battery reaches at least 80%, discharges it to 70% or below, then recharges it to at least 80%. That completes one cycle.
+
+Both `cycle` and `health` accept `--config`. Omit it to use the built-in defaults below. All values must be integers.
+
+| Setting | Default | Description |
+|---|---:|---|
+| `lower` | 70 | Lower threshold (%). Must be at least 1 and below `upper`. |
+| `upper` | 80 | Upper threshold (%), from 10 to 99. |
+| `cycles` | 1 | Number of complete cycles, from 1 to 100. |
+| `interval` | 30 | Seconds between readings, from 5 to 60. |
+| `phase_minutes` | 240 | Maximum minutes per phase, from 1 to 1440. |
+
+### Logging
+
+The script appends readings to `battery.csv`. Use `--log` to specify a different path. Each row records the local timestamp, battery percentage, power source before the action, phase after the decision, completed cycle count, and action taken.
+
+The power source comes from `pmset`. An `AC` reading alone does not confirm that the battery is charging.
+
+### Automatic recovery
+
+Each discharge command sets a three-minute timer to re-enable the adapter. The script renews the timer at the first reading after 90 seconds have elapsed. If Python exits unexpectedly, automatic recovery still depends on a functioning `batt` daemon.
+
+During a discharge it initiated, the script tries to re-enable the adapter after three consecutive failed readings, a phase timeout, or a keyboard interrupt (`Ctrl+C`).
+
+Sleep or heavy system load can delay readings and cause the battery to pass a threshold before the script reacts. The script does not prevent sleep when the lid is closed.
+
+### Manual recovery
+
+If you need to restore external power immediately, stop the test first. Then re-enable the adapter and check the power source and controller status.
+
+```sh
+sudo python3 main.py restore
+pmset -g batt
+batt status
 ```
 
-### Running the Script
-
-Because modifying power states requires administrator privileges, you must run the script with `sudo`:
-
-```bash
-sudo python3 mac_battery_controller.py
-```
-
-### Stopping the Script
-
-To stop monitoring, simply press `Ctrl + C` in your terminal. 
-The script will safely catch the keyboard interrupt, automatically restore your default external power settings, and exit gracefully.
-
-## ⚠️ Disclaimer
-
-This script manipulates hardware-level power states via the System Management Controller (SMC). While it uses established CLI tools to do so, use it at your own risk. The author is not responsible for any hardware damage or battery degradation.
+If the script is unavailable, run `sudo batt adapter enable` directly. If external power still hasn't returned, check the physical power connection and the `batt` daemon.
